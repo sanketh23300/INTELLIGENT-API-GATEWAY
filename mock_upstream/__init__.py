@@ -1,0 +1,1 @@
+"""Mock upstream microservice package."""

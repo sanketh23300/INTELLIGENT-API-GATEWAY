@@ -1,0 +1,72 @@
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: gateway-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  mock-upstream:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gateway-mock-upstream
+    restart: unless-stopped
+    command: ["uvicorn", "mock_upstream.service:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: intelligent-api-gateway
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      ENVIRONMENT: production
+      MONGODB_URL: mongodb://mongodb:27017
+      MONGODB_DB_NAME: intelligent_api_gateway
+      USE_MOCK_DB: "false"
+      ALLOW_MOCK_FALLBACK: "false"
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:-replace-with-strong-production-secret-key}"
+      ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+      REFRESH_TOKEN_EXPIRE_DAYS: "7"
+      DEFAULT_ADMIN_EMAIL: "${DEFAULT_ADMIN_EMAIL:-admin@gateway.local}"
+      DEFAULT_ADMIN_PASSWORD: "${DEFAULT_ADMIN_PASSWORD:-AdminPass123!}"
+      RATE_LIMIT_REQUESTS: "120"
+      RATE_LIMIT_IP_REQUESTS: "60"
+      RATE_LIMIT_WINDOW_SECONDS: "60"
+      UPSTREAM_SERVICES: '{"users":"http://mock-upstream:8001","orders":"http://mock-upstream:8001","mock":"http://mock-upstream:8001"}'
+      UPSTREAM_TIMEOUT_SECONDS: "5.0"
+      CIRCUIT_BREAKER_FAILURE_THRESHOLD: "5"
+      CIRCUIT_BREAKER_RECOVERY_TIMEOUT: "30.0"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      mock-upstream:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  mongodb_data:
